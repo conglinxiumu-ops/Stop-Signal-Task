@@ -1,0 +1,1338 @@
+<!DOCTYPE html>
+<!--
+  ============================================================
+  STOP SIGNAL TASK (SST) · 停止信号任务
+  ============================================================
+  Logan & Cowan (1984) 经典抑制控制范式。
+  赛道信号灯视觉风格 —— 暗色仪表板 + 红色停止信号。
+  含：4 阶段 SSD 跟踪、独立 staircase、完整 CSV 导出、Hub 上传。
+  ============================================================
+-->
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+<title>STOP SIGNAL TASK · 停止信号任务</title>
+<link rel="preconnect" href="https://fonts.googleapis.com" />
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+<link href="https://fonts.googleapis.com/css2?family=Rajdhani:wght@400;500;600;700&family=Orbitron:wght@400;500;600;700&family=Noto+Sans+SC:wght@300;400;500;700&family=JetBrains+Mono:wght@400;500&display=swap" rel="stylesheet" />
+<style>
+  /* ========================================================
+     :root —— 赛道信号灯风格 (Race Track Signal)
+     ======================================================== */
+  :root {
+    --bg:        #0D1114;
+    --bg-deep:   #080B0D;
+    --paper:     #161B1F;
+    --ink:       #E8ECF0;
+    --ink-soft:  #8A95A0;
+    --ink-faint: #4A5560;
+    --go-green:  #00E676;
+    --stop-red:  #FF2E2E;
+    --stop-glow: rgba(255,46,46,0.45);
+    --amber:     #FFB300;
+    --blue:      #448AFF;
+    --rule:      #262C33;
+    --shadow:    0 8px 32px rgba(0,0,0,0.5);
+
+    --font-display: 'Orbitron', 'Rajdhani', sans-serif;
+    --font-body:    'Rajdhani', 'Noto Sans SC', system-ui, sans-serif;
+    --font-mono:    'JetBrains Mono', monospace;
+  }
+
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  *:focus-visible { outline: 2px solid var(--stop-red); outline-offset: 3px; }
+
+  html, body {
+    width: 100%; min-height: 100vh; overflow-x: hidden;
+    background: var(--bg); color: var(--ink);
+    font-family: var(--font-body); line-height: 1.5;
+    -webkit-font-smoothing: antialiased;
+  }
+
+  /* —— 页面切换 —— */
+  .page {
+    display: none; width: 100%; min-height: 100vh;
+    animation: pageIn 0.4s cubic-bezier(.2,.7,.2,1) both;
+  }
+  .page.active { display: block; }
+  @keyframes pageIn { from { opacity: 0; transform: translateY(12px); } to { opacity: 1; transform: translateY(0); } }
+
+  /* —— 角标 —— */
+  .corner-mark {
+    position: fixed; top: 20px; left: 24px;
+    font-family: var(--font-mono); font-size: 10px;
+    letter-spacing: 0.25em; text-transform: uppercase;
+    color: var(--ink-faint); z-index: 50; user-select: none;
+  }
+  .corner-mark-right {
+    position: fixed; top: 20px; right: 24px;
+    display: flex; align-items: center; gap: 14px;
+    font-family: var(--font-mono); font-size: 10px;
+    letter-spacing: 0.25em; color: var(--ink-faint); z-index: 50;
+  }
+
+  /* —— 静音开关 —— */
+  .sound-toggle {
+    display: inline-flex; align-items: center; gap: 8px;
+    padding: 5px 10px; background: transparent;
+    border: 1px solid var(--ink-faint); color: var(--ink-soft);
+    font-family: var(--font-mono); font-size: 10px;
+    letter-spacing: 0.2em; cursor: pointer;
+    transition: background 0.15s, color 0.15s, opacity 0.2s;
+  }
+  .sound-toggle:hover { background: var(--rule); color: var(--ink); }
+  .sound-toggle.muted { opacity: 0.45; }
+  .sound-wave { display: inline-flex; align-items: center; gap: 2px; width: 14px; height: 12px; justify-content: center; }
+  .sound-wave span { display: block; width: 2px; background: currentColor; border-radius: 1px; animation: wave 1.2s ease-in-out infinite; }
+  .sound-wave span:nth-child(1) { height: 4px; }
+  .sound-wave span:nth-child(2) { height: 9px; animation-delay: 0.2s; }
+  .sound-wave span:nth-child(3) { height: 6px; animation-delay: 0.4s; }
+  @keyframes wave { 0%,100% { transform: scaleY(0.5); } 50% { transform: scaleY(1.0); } }
+  .sound-toggle.muted .sound-wave span { animation: none !important; height: 5px !important; opacity: 0.6; }
+
+  /* —— 通用按钮 —— */
+  .btn {
+    display: inline-flex; align-items: center; gap: 10px;
+    padding: 14px 26px; background: var(--ink); color: var(--bg);
+    font-family: var(--font-mono); font-size: 11px;
+    letter-spacing: 0.22em; text-transform: uppercase;
+    border: 1px solid var(--ink); cursor: pointer;
+    transition: transform 0.12s, background 0.18s, box-shadow 0.18s;
+  }
+  .btn:hover { background: var(--go-green); border-color: var(--go-green); color: var(--bg); transform: translate(-2px,-2px); }
+  .btn:active { transform: translate(0,0); }
+  .btn-arrow::after { content: '→'; font-family: var(--font-body); font-size: 15px; }
+
+  .btn-outline {
+    background: transparent; color: var(--ink); border-color: var(--ink-faint);
+  }
+  .btn-outline:hover { background: var(--rule); border-color: var(--ink-soft); color: var(--ink); }
+
+  /* —— 欢迎页 —— */
+  .welcome-wrap { max-width: 1000px; margin: 0 auto; padding: 72px 56px; }
+  .hero-title {
+    font-family: var(--font-display); font-weight: 600;
+    font-size: clamp(52px, 9vw, 110px); line-height: 0.92;
+    letter-spacing: -0.03em; text-transform: uppercase;
+  }
+  .hero-title em { font-style: normal; color: var(--stop-red); }
+
+  .welcome-form {
+    background: var(--paper); padding: 28px;
+    border: 1px solid var(--rule); box-shadow: var(--shadow);
+    margin-top: 36px; max-width: 460px;
+  }
+  .form-eyebrow { font-family: var(--font-mono); font-size: 9px; letter-spacing: 0.35em; color: var(--ink-faint); margin-bottom: 8px; text-transform: uppercase; }
+  .field-label { display: block; font-family: var(--font-mono); font-size: 10px; letter-spacing: 0.18em; text-transform: uppercase; color: var(--ink-soft); margin-bottom: 6px; }
+  .field-input {
+    width: 100%; padding: 13px 14px; background: var(--bg);
+    border: 1px solid var(--rule); color: var(--ink);
+    font-family: var(--font-mono); font-size: 16px; letter-spacing: 0.04em;
+    transition: border-color 0.15s;
+  }
+  .field-input:focus { outline: none; border-color: var(--stop-red); }
+  .field-error { font-family: var(--font-mono); font-size: 11px; color: var(--stop-red); margin-top: 8px; min-height: 16px; }
+
+  /* —— 任务页 HUD —— */
+  #task-page.active {
+    display: grid; grid-template-rows: auto 1fr auto;
+    height: 100vh; height: 100dvh; max-height: 100vh; max-height: 100dvh;
+    overflow: hidden;
+  }
+  .task-hud {
+    display: grid; grid-template-columns: repeat(5, 1fr);
+    border-bottom: 1px solid var(--rule); background: var(--paper);
+  }
+  .hud-cell {
+    padding: 16px 18px; border-right: 1px solid var(--rule);
+    position: relative;
+  }
+  .hud-cell:last-child { border-right: none; }
+  .hud-label { font-family: var(--font-mono); font-size: 9px; letter-spacing: 0.3em; color: var(--ink-faint); margin-bottom: 4px; text-transform: uppercase; }
+  .hud-value { font-family: var(--font-display); font-size: 24px; line-height: 1; letter-spacing: -0.02em; }
+  .hud-progress { position: absolute; bottom: 0; left: 0; height: 3px; background: var(--go-green); transition: width 0.3s; }
+
+  /* —— 任务舞台 —— */
+  .task-stage {
+    position: relative; display: flex;
+    align-items: center; justify-content: center;
+    overflow: hidden; padding: 40px;
+    background: radial-gradient(ellipse at center, #1A2026 0%, var(--bg) 70%);
+  }
+
+  /* 注视点 */
+  .fixation {
+    font-family: var(--font-display); font-size: 42px;
+    color: var(--ink-soft); user-select: none;
+    transition: opacity 0.1s;
+  }
+
+  /* 箭头刺激 */
+  .arrow-stimulus {
+    font-family: var(--font-body); font-size: 96px;
+    font-weight: 700; user-select: none;
+    color: var(--ink);
+    transition: color 0.08s, text-shadow 0.08s, transform 0.08s;
+    position: relative;
+  }
+  .arrow-stimulus.go { color: var(--go-green); text-shadow: 0 0 20px rgba(0,230,118,0.35); }
+  .arrow-stimulus.stop {
+    color: var(--stop-red);
+    text-shadow: 0 0 30px var(--stop-glow), 0 0 60px var(--stop-glow), 0 0 90px rgba(255,46,46,0.3);
+    transform: scale(1.12);
+  }
+
+  /* 停止信号环 */
+  .stop-ring {
+    position: absolute; inset: -24px;
+    border: 3px solid var(--stop-red);
+    border-radius: 50%;
+    opacity: 0;
+    transition: opacity 0.06s;
+    pointer-events: none;
+  }
+  .stop-ring.active { opacity: 1; animation: ringPulse 0.4s ease-out; }
+  @keyframes ringPulse {
+    0% { transform: scale(0.85); border-width: 6px; }
+    100% { transform: scale(1.08); border-width: 2px; }
+  }
+
+  /* 反馈飘字 */
+  .feedback-float {
+    position: absolute; font-family: var(--font-display);
+    font-size: 28px; font-weight: 700; pointer-events: none;
+    animation: floatUp 0.9s ease-out forwards;
+    z-index: 30;
+  }
+  @keyframes floatUp {
+    0% { opacity: 1; transform: translateY(0) scale(1); }
+    100% { opacity: 0; transform: translateY(-70px) scale(1.2); }
+  }
+
+  /* 闪屏反馈 */
+  .stage-flash { animation: flashBg 0.25s ease-out; }
+  @keyframes flashBg {
+    0% { background-color: rgba(255,46,46,0.12); }
+    100% { background-color: transparent; }
+  }
+  .stage-flash-go { animation: flashBgGo 0.25s ease-out; }
+  @keyframes flashBgGo {
+    0% { background-color: rgba(0,230,118,0.08); }
+    100% { background-color: transparent; }
+  }
+
+  /* —— 操作区 —— */
+  .task-actions {
+    background: var(--paper); border-top: 1px solid var(--rule);
+    padding: 16px 28px; display: flex; gap: 14px; justify-content: center;
+  }
+  .action-btn {
+    padding: 16px 36px; font-family: var(--font-display); font-size: 18px;
+    border: 2px solid var(--ink-faint); cursor: pointer;
+    background: transparent; color: var(--ink);
+    transition: border-color 0.12s, background 0.12s, transform 0.1s;
+    letter-spacing: 0.05em;
+  }
+  .action-btn:hover { border-color: var(--go-green); }
+  .action-btn:active { transform: scale(0.96); background: rgba(0,230,118,0.08); }
+  .action-btn:disabled { opacity: 0.25; cursor: not-allowed; transform: none; }
+
+  /* —— 中场 / 结果页 —— */
+  .break-wrap, .results-wrap { max-width: 1000px; margin: 0 auto; padding: 72px 56px; }
+  .results-title { font-family: var(--font-display); font-weight: 600; font-size: clamp(48px, 8vw, 96px); line-height: 0.95; letter-spacing: -0.03em; margin: 28px 0 12px; text-transform: uppercase; }
+  .results-title em { font-style: normal; color: var(--go-green); }
+
+  .stat-card {
+    background: var(--paper); border: 1px solid var(--rule);
+    padding: 24px; display: flex; flex-direction: column; gap: 6px;
+  }
+  .stat-card .val {
+    font-family: var(--font-display); font-size: 40px;
+    font-weight: 600; line-height: 1; letter-spacing: -0.03em;
+  }
+  .stat-card .lbl {
+    font-family: var(--font-mono); font-size: 10px;
+    letter-spacing: 0.25em; color: var(--ink-faint);
+    text-transform: uppercase;
+  }
+
+  /* —— 响应式 —— */
+  @media (max-width: 960px) {
+    .welcome-wrap, .break-wrap, .results-wrap { padding: 56px 24px; }
+    .task-hud { grid-template-columns: repeat(3, 1fr); }
+    .hud-cell:nth-child(4), .hud-cell:nth-child(5) { display: none; }
+  }
+  @media (max-width: 640px) {
+    .corner-mark { top: 10px; left: 12px; font-size: 8px; }
+    .corner-mark-right { top: 10px; right: 12px; gap: 0; }
+    .corner-mark-right > span:first-child { display: none; }
+    .sound-toggle { padding: 4px 8px; font-size: 9px; }
+
+    .welcome-wrap, .break-wrap, .results-wrap { padding: 44px 16px 32px; }
+    .hero-title { font-size: 44px !important; }
+    .welcome-form { padding: 20px 16px; box-shadow: 4px 4px 0 rgba(0,0,0,0.4); }
+
+    .task-hud { grid-template-columns: 1fr 1fr; }
+    .hud-cell:nth-child(1), .hud-cell:nth-child(4), .hud-cell:nth-child(5) { display: none; }
+    .hud-cell { padding: 8px 10px; }
+    .hud-value { font-size: 20px; }
+    .hud-label { font-size: 8px; }
+
+    .task-stage { padding: 16px; }
+    .arrow-stimulus { font-size: 68px; }
+
+    .task-actions { padding: 10px 12px; gap: 10px; }
+    .action-btn { padding: 14px 20px; font-size: 16px; flex: 1; }
+    .action-btn:hover { border-color: var(--ink-faint); }
+
+    .results-title { font-size: 44px !important; }
+    .stat-card .val { font-size: 28px; }
+  }
+  ::selection { background: var(--stop-red); color: var(--ink); }
+</style>
+</head>
+<body>
+
+<div class="corner-mark">SST · 2026</div>
+<div class="corner-mark-right">
+  <span>INHIBITORY CONTROL</span>
+  <button class="sound-toggle" id="soundToggle" type="button" aria-label="切换音效" title="切换音效（M 键）">
+    <span class="sound-wave"><span></span><span></span><span></span></span>
+    <span class="sound-state">ON</span>
+  </button>
+</div>
+
+
+<!-- ============ 页面 1 · WELCOME ============ -->
+<section class="page active" id="welcome-page">
+  <div class="welcome-wrap">
+    <h1 class="hero-title">Stop Signal<br/><em>Task.</em></h1>
+    <p style="margin-top:20px; max-width:500px; color:var(--ink-soft); line-height:1.7; font-size:15px;">
+      在这个任务中，您将看到屏幕中央出现箭头（← 或 →），请尽快按对应的方向键做出反应。
+      但请注意——当箭头<strong style="color:var(--stop-red);">变红</strong>时，您必须<strong style="color:var(--stop-red);">抑制住按键的冲动</strong>，不做出任何反应。
+    </p>
+
+    <div class="welcome-form">
+      <div class="form-eyebrow">PARTICIPANT REGISTRATION</div>
+      <h2 style="font-family:var(--font-display); font-size:22px; margin-bottom:16px; letter-spacing:0.02em;">请输入您的信息</h2>
+
+      <label class="field-label" for="studentIdInput">学号 Student ID</label>
+      <input type="text" id="studentIdInput" class="field-input" placeholder="例如 2024001" maxlength="20" autocomplete="off" spellcheck="false" />
+
+      <label class="field-label" for="nameInput" style="margin-top:14px;">姓名 Name</label>
+      <input type="text" id="nameInput" class="field-input" placeholder="例如 张三" maxlength="40" autocomplete="off" spellcheck="false" />
+
+      <label class="field-label" for="participantInput" style="margin-top:14px;">被试编号 Participant ID</label>
+      <input type="text" id="participantInput" class="field-input" placeholder="例如 P001" maxlength="40" autocomplete="off" spellcheck="false" />
+
+      <div style="display:grid; grid-template-columns:1fr 1fr 1fr; gap:10px; margin-top:14px;">
+        <div>
+          <label class="field-label" for="ageInput">年龄 Age</label>
+          <input type="number" id="ageInput" class="field-input" placeholder="选填" min="1" max="120" style="font-size:14px; padding:10px;" />
+        </div>
+        <div>
+          <label class="field-label" for="genderSelect">性别 Gender</label>
+          <select id="genderSelect" class="field-input" style="font-size:14px; padding:10px;">
+            <option value="">选填</option>
+            <option value="male">男</option>
+            <option value="female">女</option>
+            <option value="other">其他</option>
+          </select>
+        </div>
+        <div>
+          <label class="field-label" for="handSelect">利手 Hand</label>
+          <select id="handSelect" class="field-input" style="font-size:14px; padding:10px;">
+            <option value="">选填</option>
+            <option value="right">右利手</option>
+            <option value="left">左利手</option>
+            <option value="both">双利手</option>
+          </select>
+        </div>
+      </div>
+
+      <div class="field-error" id="idError"></div>
+      <button class="btn btn-arrow" id="toInstructionsBtn" style="margin-top:22px; width:100%;">
+        Begin · 继续
+      </button>
+    </div>
+  </div>
+</section>
+
+
+<!-- ============ 页面 2 · INSTRUCTIONS ============ -->
+<section class="page" id="instructions-page">
+  <div class="welcome-wrap">
+    <h1 class="hero-title" style="font-style:normal;">How it works.</h1>
+
+    <div style="display:grid; grid-template-columns:repeat(auto-fit, minmax(240px,1fr)); gap:20px; margin:32px 0 44px;">
+      <div style="background:var(--paper); border:1px solid var(--rule); padding:22px;">
+        <div style="font-family:var(--font-display); font-size:48px; color:var(--go-green); margin-bottom:10px;">&larr; &rarr;</div>
+        <h3 style="font-family:var(--font-display); font-size:18px; letter-spacing:0.03em; margin-bottom:8px;">01 · GO 反应</h3>
+        <p style="color:var(--ink-soft); font-size:14px; line-height:1.7;">看到<strong style="color:var(--go-green);">绿色箭头</strong>，尽快按对应方向键。<br/>左手 ← &nbsp;|&nbsp; 右手 →</p>
+      </div>
+
+      <div style="background:var(--paper); border:1px solid var(--rule); padding:22px;">
+        <div style="font-family:var(--font-display); font-size:48px; color:var(--stop-red); margin-bottom:10px;">&#9632;</div>
+        <h3 style="font-family:var(--font-display); font-size:18px; letter-spacing:0.03em; margin-bottom:8px;">02 · STOP 抑制</h3>
+        <p style="color:var(--ink-soft); font-size:14px; line-height:1.7;">有时箭头会<strong style="color:var(--stop-red);">变成红色</strong>——这时必须<strong style="color:var(--stop-red);">停止反应</strong>，不要按键。</p>
+      </div>
+
+      <div style="background:var(--paper); border:1px solid var(--rule); padding:22px;">
+        <div style="font-family:var(--font-display); font-size:48px; color:var(--amber); margin-bottom:10px;">&#9889;</div>
+        <h3 style="font-family:var(--font-display); font-size:18px; letter-spacing:0.03em; margin-bottom:8px;">03 · 速度优先</h3>
+        <p style="color:var(--ink-soft); font-size:14px; line-height:1.7;">Go 试次要<strong style="color:var(--amber);">尽快反应</strong>——不能因为可能停止就故意慢下来。速度与抑制同样重要。</p>
+      </div>
+    </div>
+
+    <div style="margin-top:48px; display:flex; justify-content:flex-end; gap:16px; align-items:center;">
+      <span style="font-family:var(--font-mono); font-size:11px; color:var(--ink-faint);" id="instrMeta">
+        共 4 个阶段 · 约 12 分钟 · 含练习
+      </span>
+      <button class="btn btn-arrow" id="toTaskBtn">Start Experiment</button>
+    </div>
+  </div>
+</section>
+
+
+<!-- ============ 页面 3 · TASK ============ -->
+<section class="page" id="task-page">
+  <div class="task-hud">
+    <div class="hud-cell">
+      <div class="hud-label">Participant</div>
+      <div class="hud-value" id="hudPid" style="font-size:13px; font-family:var(--font-mono);">—</div>
+    </div>
+    <div class="hud-cell">
+      <div class="hud-label">Trial</div>
+      <div class="hud-value">
+        <span id="hudTrial">1</span>
+        <span style="color:var(--ink-faint);font-size:16px;"> / <span id="hudTotal">0</span></span>
+      </div>
+      <div class="hud-progress" id="hudProgress" style="width:0%"></div>
+    </div>
+    <div class="hud-cell">
+      <div class="hud-label">Block</div>
+      <div class="hud-value"><span id="hudBlock">—</span></div>
+    </div>
+    <div class="hud-cell">
+      <div class="hud-label">Go Correct</div>
+      <div class="hud-value" style="color:var(--go-green);" id="hudGoCorrect">0%</div>
+    </div>
+    <div class="hud-cell">
+      <div class="hud-label">Stop Success</div>
+      <div class="hud-value" style="color:var(--stop-red);" id="hudStopSuccess">0%</div>
+    </div>
+  </div>
+
+  <div class="task-stage" id="taskStage">
+    <div style="position:relative; display:flex; align-items:center; justify-content:center;">
+      <div class="stop-ring" id="stopRing"></div>
+      <div class="arrow-stimulus" id="arrowStimulus"></div>
+      <div class="fixation" id="fixationCross">+</div>
+    </div>
+  </div>
+
+  <div class="task-actions">
+    <button class="action-btn" id="actionLeft">← LEFT</button>
+    <button class="action-btn" id="actionRight">RIGHT →</button>
+  </div>
+</section>
+
+
+<!-- ============ Block Break ============ -->
+<section class="page" id="break-page">
+  <div class="break-wrap" style="text-align:center; padding-top:100px;">
+    <div style="font-family:var(--font-mono); font-size:10px; letter-spacing:0.35em; color:var(--ink-faint);">— PIT STOP · 阶段休息 —</div>
+    <h2 class="results-title" style="font-size:clamp(40px,7vw,80px);">Take a <em>break</em>.</h2>
+    <p style="max-width:420px; margin:24px auto 36px; color:var(--ink-soft); line-height:1.7;">
+      您已完成 <strong id="breakBlockLabel">Block X</strong>。<br/>
+      <span style="color:var(--amber);">后面的 Stop 难度会根据您的表现自适应调整。</span>
+    </p>
+    <button class="btn btn-arrow" id="toNextBlockBtn">Continue · 继续</button>
+  </div>
+</section>
+
+
+<!-- ============ 页面 4 · RESULTS ============ -->
+<section class="page" id="results-page">
+  <div class="results-wrap">
+    <h1 class="results-title"><em>Well</em> done.</h1>
+    <p style="color:var(--ink-soft);">实验结束 · 数据汇总</p>
+
+    <div style="display:grid; grid-template-columns:repeat(auto-fit, minmax(180px,1fr)); gap:14px; margin-top:36px;">
+      <div class="stat-card">
+        <div class="lbl">SSRT (停止信号反应时)</div>
+        <div class="val" id="resSSRT" style="color:var(--stop-red);">— ms</div>
+      </div>
+      <div class="stat-card">
+        <div class="lbl">Go RT (反应时)</div>
+        <div class="val" id="resGoRT">— ms</div>
+      </div>
+      <div class="stat-card">
+        <div class="lbl">Go 正确率</div>
+        <div class="val" id="resGoAcc" style="color:var(--go-green);">—%</div>
+      </div>
+      <div class="stat-card">
+        <div class="lbl">Stop 成功率</div>
+        <div class="val" id="resStopPct" style="color:var(--amber);">—%</div>
+      </div>
+    </div>
+
+    <div style="display:flex; gap:14px; justify-content:flex-end; margin-top:48px;">
+      <button class="btn btn-outline" id="restartBtn">Restart</button>
+      <button class="btn btn-arrow" id="exportBtn">Export Data · 导出 CSV</button>
+    </div>
+  </div>
+</section>
+
+
+<script>
+(function () {
+  'use strict';
+
+  /* =====================================================
+     CONFIG —— SST 可调参数
+     ===================================================== */
+  const CONFIG = {
+    // —— 试次结构 ——
+    TOTAL_GO_TRIALS:     200,   // Go 试次总数
+    TOTAL_STOP_TRIALS:    68,   // Stop 试次总数 (≈25%)
+    BLOCKS:                4,   // 实验阶段数
+    PRACTICE_TRIALS:      32,   // 练习试次（全 Go）
+
+    // —— 时序 ——
+    FIXATION_DURATION_MS: 500,
+    GO_RESPONSE_WINDOW_MS:1000,
+    ITI_MS:               500,  // 试次间延迟
+
+    // —— SSD 跟踪（独立 staircase）——
+    SSD_START_MS:         250,
+    SSD_STEP_MS:           50,
+    SSD_MIN_MS:            50,
+    SSD_MAX_MS:           800,
+
+    // —— 刺激 ——
+    ARROW_SIZE:           96,   // px (桌面)
+
+    // —— Data Hub 上传（可选）——
+    COLLECTOR_URL:        '',
+    COLLECTOR_PROJECT_ID: '',
+    PROJECT_NAME:         'Stop Signal Task',
+    PARADIGM:             'SST',
+    PARTICIPANT_ID_TYPE:  'all',
+  };
+
+  /* =====================================================
+     STATE
+     ===================================================== */
+  const state = {
+    participantId: '',
+    participantLabel: '',
+    participantType: 'all',
+    age: '',
+    gender: '',
+    handedness: '',
+
+    // 试次序列
+    block: 0,              // 0 = practice, 1..N = experimental
+    trials: [],            // 当前 block 的试次序列
+    trialIdx: 0,
+    blockGoCorrect: 0,
+    blockGoTotal: 0,
+    blockStopSuccess: 0,
+    blockStopTotal: 0,
+
+    // SSD staircase (每个实验 block 独立)
+    ssd: [],               // ssd[b] = current SSD for block b (1-indexed)
+
+    // 当前试次状态
+    currentTrial: null,
+    stimulusOnsetTs: 0,
+    stopSignalOnsetTs: 0,
+    responded: false,
+    trialResult: '',       // 'go_correct' | 'go_wrong' | 'go_miss' | 'stop_success' | 'stop_failed'
+    locked: false,
+    stimulusVisible: false,  // 只有刺激出现后才允许按键
+
+    // 全部试次记录
+    allTrials: [],         // 所有 block 的试次数据
+    events: [],
+    expStartTs: 0,
+  };
+
+  const $ = (sel) => document.querySelector(sel);
+  const BLOCK_TRIALS = Math.floor(
+    (CONFIG.TOTAL_GO_TRIALS + CONFIG.TOTAL_STOP_TRIALS) / CONFIG.BLOCKS
+  );
+  const BLOCK_GO = Math.floor(CONFIG.TOTAL_GO_TRIALS / CONFIG.BLOCKS);
+  const BLOCK_STOP = Math.floor(CONFIG.TOTAL_STOP_TRIALS / CONFIG.BLOCKS);
+
+  function showPage(id) {
+    document.querySelectorAll('.page').forEach(p => p.classList.remove('active'));
+    document.getElementById(id).classList.add('active');
+    window.scrollTo(0, 0);
+  }
+
+  /* =====================================================
+     AUDIO
+     ===================================================== */
+  let audioCtx = null;
+  let soundEnabled = true;
+
+  function ensureAudio() {
+    if (!audioCtx) {
+      try { audioCtx = new (window.AudioContext || window.webkitAudioContext)(); }
+      catch (e) { return null; }
+    }
+    if (audioCtx.state === 'suspended') audioCtx.resume();
+    return audioCtx;
+  }
+
+  function makeNoise(duration, decay) {
+    const n = Math.floor(audioCtx.sampleRate * duration);
+    const buf = audioCtx.createBuffer(1, n, audioCtx.sampleRate);
+    const d = buf.getChannelData(0);
+    const tau = audioCtx.sampleRate * decay;
+    for (let i = 0; i < n; i++) d[i] = (Math.random()*2-1) * Math.exp(-i/tau);
+    return buf;
+  }
+
+  // 正确反应：上行二音
+  function playCorrect() {
+    if (!soundEnabled) return;
+    const ctx = ensureAudio(); if (!ctx) return;
+    const t = ctx.currentTime;
+    [659.25, 987.77].forEach((freq, i) => {
+      const osc = ctx.createOscillator(); osc.type = 'sine';
+      osc.frequency.value = freq;
+      const g = ctx.createGain();
+      g.gain.setValueAtTime(0, t + i * 0.05);
+      g.gain.linearRampToValueAtTime(0.16, t + i * 0.05 + 0.01);
+      g.gain.exponentialRampToValueAtTime(0.001, t + i * 0.05 + 0.15);
+      osc.connect(g); g.connect(ctx.destination);
+      osc.start(t + i * 0.05); osc.stop(t + i * 0.05 + 0.18);
+    });
+  }
+
+  // 错误 / 抑制失败：下行低吼
+  function playWrong() {
+    if (!soundEnabled) return;
+    const ctx = ensureAudio(); if (!ctx) return;
+    const t = ctx.currentTime;
+    const osc = ctx.createOscillator(); osc.type = 'sawtooth';
+    osc.frequency.setValueAtTime(220, t);
+    osc.frequency.exponentialRampToValueAtTime(100, t + 0.28);
+    const g = ctx.createGain();
+    g.gain.setValueAtTime(0.16, t);
+    g.gain.exponentialRampToValueAtTime(0.001, t + 0.32);
+    osc.connect(g); g.connect(ctx.destination);
+    osc.start(t); osc.stop(t + 0.34);
+  }
+
+  // 停止信号音：尖锐短蜂鸣
+  function playStopSignal() {
+    if (!soundEnabled) return;
+    const ctx = ensureAudio(); if (!ctx) return;
+    const t = ctx.currentTime;
+    const osc = ctx.createOscillator(); osc.type = 'square';
+    osc.frequency.setValueAtTime(1200, t);
+    osc.frequency.exponentialRampToValueAtTime(600, t + 0.1);
+    const g = ctx.createGain();
+    g.gain.setValueAtTime(0.10, t);
+    g.gain.exponentialRampToValueAtTime(0.001, t + 0.12);
+    osc.connect(g); g.connect(ctx.destination);
+    osc.start(t); osc.stop(t + 0.14);
+  }
+
+  // 注视点音
+  function playFixation() {
+    if (!soundEnabled) return;
+    const ctx = ensureAudio(); if (!ctx) return;
+    const t = ctx.currentTime;
+    const osc = ctx.createOscillator(); osc.type = 'sine';
+    osc.frequency.value = 440;
+    const g = ctx.createGain();
+    g.gain.setValueAtTime(0.06, t);
+    g.gain.exponentialRampToValueAtTime(0.001, t + 0.06);
+    osc.connect(g); g.connect(ctx.destination);
+    osc.start(t); osc.stop(t + 0.08);
+  }
+
+  // 阶段完成
+  function playLevelUp() {
+    if (!soundEnabled) return;
+    const ctx = ensureAudio(); if (!ctx) return;
+    const t = ctx.currentTime;
+    [523, 659, 784, 1047].forEach((freq, i) => {
+      const osc = ctx.createOscillator(); osc.type = 'triangle';
+      osc.frequency.value = freq;
+      const g = ctx.createGain();
+      g.gain.setValueAtTime(0, t + i * 0.1);
+      g.gain.linearRampToValueAtTime(0.14, t + i * 0.1 + 0.02);
+      g.gain.exponentialRampToValueAtTime(0.001, t + i * 0.1 + 0.35);
+      osc.connect(g); g.connect(ctx.destination);
+      osc.start(t + i * 0.1); osc.stop(t + i * 0.1 + 0.4);
+    });
+  }
+
+  function setSoundEnabled(on) {
+    soundEnabled = on;
+    const btn = $('#soundToggle');
+    btn.classList.toggle('muted', !on);
+    btn.querySelector('.sound-state').textContent = on ? 'ON' : 'OFF';
+    if (on) ensureAudio();
+  }
+  $('#soundToggle').addEventListener('click', () => setSoundEnabled(!soundEnabled));
+
+  /* =====================================================
+     RANDOMIZATION
+     ===================================================== */
+  function shuffle(arr) {
+    for (let i = arr.length - 1; i > 0; i--) {
+      const j = Math.floor(Math.random() * (i + 1));
+      [arr[i], arr[j]] = [arr[j], arr[i]];
+    }
+    return arr;
+  }
+
+  /* =====================================================
+     TRIAL SEQUENCE BUILDER
+     ===================================================== */
+  function buildBlockTrials(blockNum) {
+    const trials = [];
+    // Go 试次
+    for (let i = 0; i < BLOCK_GO; i++) {
+      const direction = Math.random() < 0.5 ? 'left' : 'right';
+      trials.push({ type: 'go', direction });
+    }
+    // Stop 试次
+    for (let i = 0; i < BLOCK_STOP; i++) {
+      const direction = Math.random() < 0.5 ? 'left' : 'right';
+      trials.push({ type: 'stop', direction });
+    }
+    return shuffle(trials);
+  }
+
+  function buildPracticeTrials() {
+    const trials = [];
+    for (let i = 0; i < CONFIG.PRACTICE_TRIALS; i++) {
+      trials.push({ type: 'go', direction: Math.random() < 0.5 ? 'left' : 'right' });
+    }
+    // 末尾加 4 个 stop 试次，让被试体验停止信号
+    for (let i = 0; i < 4; i++) {
+      trials.push({ type: 'stop', direction: Math.random() < 0.5 ? 'left' : 'right' });
+    }
+    return shuffle(trials);
+  }
+
+  /* =====================================================
+     PAGE 1 → 2
+     ===================================================== */
+  $('#toInstructionsBtn').addEventListener('click', () => {
+    const studentId = (document.getElementById('studentIdInput')?.value || '').trim();
+    const name      = (document.getElementById('nameInput')?.value || '').trim();
+    const customId  = (document.getElementById('participantInput')?.value || '').trim();
+    const errEl = $('#idError');
+
+    if (!studentId && !name && !customId) {
+      errEl.textContent = '请至少填写学号、姓名或被试编号中的一项';
+      return;
+    }
+    errEl.textContent = '';
+    state.participantId = customId || studentId || name;
+    state.participantLabel = [studentId, name].filter(Boolean).join(' ');
+    state.participantType = 'all';
+    state.age = (document.getElementById('ageInput')?.value || '').trim();
+    state.gender = (document.getElementById('genderSelect')?.value || '');
+    state.handedness = (document.getElementById('handSelect')?.value || '');
+
+    showPage('instructions-page');
+  });
+  document.getElementById('participantInput').addEventListener('keydown', e => {
+    if (e.key === 'Enter') $('#toInstructionsBtn').click();
+  });
+
+  /* =====================================================
+     PAGE 2 → PRACTICE
+     ===================================================== */
+  $('#toTaskBtn').addEventListener('click', () => {
+    state.expStartTs = Date.now();
+    state.allTrials = [];
+    state.events = [];
+    state.block = 0;  // practice
+    state.ssd = [0];  // placeholder for 0 index, then 1..N for each experimental block
+    for (let b = 1; b <= CONFIG.BLOCKS; b++) {
+      state.ssd[b] = CONFIG.SSD_START_MS;
+    }
+    state.trials = buildPracticeTrials();
+    state.trialIdx = 0;
+    state.blockGoCorrect = 0;
+    state.blockGoTotal = 0;
+    state.blockStopSuccess = 0;
+    state.blockStopTotal = 0;
+
+    $('#hudPid').textContent = state.participantId;
+    $('#hudTotal').textContent = state.trials.length;
+    $('#hudBlock').textContent = 'PRACTICE';
+    $('#hudGoCorrect').textContent = '—';
+    $('#hudStopSuccess').textContent = '—';
+    showPage('task-page');
+    setupTrial();
+  });
+
+  /* =====================================================
+     TRIAL LIFECYCLE
+     ===================================================== */
+  let stopTimerId = null;
+  let goTimeoutId = null;
+
+  function setupTrial() {
+    state.locked = false;
+    state.responded = false;
+    state.trialResult = '';
+    state.currentTrial = state.trials[state.trialIdx];
+
+    // 更新 HUD
+    $('#hudTrial').textContent = state.trialIdx + 1;
+    $('#hudBlock').textContent = state.block === 0 ? 'PRACTICE' : state.block;
+    $('#hudGoCorrect').textContent =
+      state.blockGoTotal > 0 ? Math.round(state.blockGoCorrect / state.blockGoTotal * 100) + '%' : '—';
+    $('#hudStopSuccess').textContent =
+      state.blockStopTotal > 0 ? Math.round(state.blockStopSuccess / state.blockStopTotal * 100) + '%' : '—';
+    $('#hudProgress').style.width = (state.trialIdx / state.trials.length * 100) + '%';
+
+    // 显示注视点
+    const arrow = $('#arrowStimulus');
+    const fixation = $('#fixationCross');
+    const ring = $('#stopRing');
+
+    arrow.style.display = 'none';
+    arrow.classList.remove('go', 'stop');
+    ring.classList.remove('active');
+    fixation.style.display = 'block';
+
+    $('#actionLeft').disabled = true;
+    $('#actionRight').disabled = true;
+
+    playFixation();
+
+    // 注视点阶段 → 刺激呈现
+    setTimeout(() => {
+      fixation.style.display = 'none';
+
+      const dir = state.currentTrial.direction;
+      arrow.textContent = dir === 'left' ? '←' : '→';
+      arrow.style.display = 'block';
+      arrow.classList.add('go');
+      state.stimulusOnsetTs = Date.now();
+      state.stimulusVisible = true;  // 允许按键
+
+      $('#actionLeft').disabled = false;
+      $('#actionRight').disabled = false;
+
+      // 如果是 Stop 试次，在 SSD 后触发停止信号
+      if (state.currentTrial.type === 'stop') {
+        const ssd = state.block === 0
+          ? CONFIG.SSD_START_MS
+          : state.ssd[state.block];
+        stopTimerId = setTimeout(() => {
+          triggerStopSignal();
+        }, ssd);
+      }
+
+      // Go 反应窗口超时
+      goTimeoutId = setTimeout(() => {
+        if (!state.responded) {
+          handleMiss();
+        }
+      }, CONFIG.GO_RESPONSE_WINDOW_MS);
+    }, CONFIG.FIXATION_DURATION_MS);
+  }
+
+  function triggerStopSignal() {
+    const arrow = $('#arrowStimulus');
+    const ring = $('#stopRing');
+    const stage = $('#taskStage');
+
+    arrow.classList.remove('go');
+    arrow.classList.add('stop');
+    ring.classList.add('active');
+    stage.classList.add('stage-flash');
+    setTimeout(() => stage.classList.remove('stage-flash'), 250);
+
+    state.stopSignalOnsetTs = Date.now();
+    playStopSignal();
+  }
+
+  function handleResponse(key) {
+    if (state.locked) return;
+    if (!state.stimulusVisible) return;  // 刺激出现前忽略按键
+    if (!state.currentTrial) return;
+
+    const rt = Date.now() - state.stimulusOnsetTs;
+    state.responded = true;
+
+    // 判断 Go 反应是否正确
+    const expectedKey = state.currentTrial.direction === 'left' ? 'ArrowLeft' : 'ArrowRight';
+    const directionCorrect = key === expectedKey;
+
+    if (state.currentTrial.type === 'go') {
+      // Go 试次
+      if (directionCorrect) {
+        state.trialResult = 'go_correct';
+      } else {
+        state.trialResult = 'go_wrong';
+      }
+    } else {
+      // Stop 试次：被试没能抑制 → 停止失败
+      state.trialResult = 'stop_failed';
+    }
+
+    state.locked = true;
+    clearTimeout(stopTimerId);
+    clearTimeout(goTimeoutId);
+    $('#actionLeft').disabled = true;
+    $('#actionRight').disabled = true;
+
+    endTrial(rt);
+  }
+
+  function handleMiss() {
+    if (state.locked) return;
+    state.locked = true;
+    state.responded = false;
+
+    if (state.currentTrial.type === 'go') {
+      state.trialResult = 'go_miss';
+    } else {
+      // Stop 试次且没按键 → 成功抑制
+      state.trialResult = 'stop_success';
+    }
+
+    clearTimeout(stopTimerId);
+    clearTimeout(goTimeoutId);
+    $('#actionLeft').disabled = true;
+    $('#actionRight').disabled = true;
+
+    endTrial(null);
+  }
+
+  function endTrial(rt) {
+    state.stimulusVisible = false;
+    const t = state.currentTrial;
+    const result = state.trialResult;
+
+    // 更新 SSD staircase（仅实验 block 的 stop 试次）
+    if (state.block > 0 && t.type === 'stop') {
+      const b = state.block;
+      if (result === 'stop_success') {
+        state.ssd[b] = Math.min(state.ssd[b] + CONFIG.SSD_STEP_MS, CONFIG.SSD_MAX_MS);
+      } else {
+        state.ssd[b] = Math.max(state.ssd[b] - CONFIG.SSD_STEP_MS, CONFIG.SSD_MIN_MS);
+      }
+    }
+
+    // Block 统计
+    if (t.type === 'go') {
+      state.blockGoTotal++;
+      if (result === 'go_correct') state.blockGoCorrect++;
+    } else {
+      state.blockStopTotal++;
+      if (result === 'stop_success') state.blockStopSuccess++;
+    }
+
+    // 记录数据
+    const record = {
+      participant_id: state.participantId,
+      trial: state.trialIdx + 1,
+      block: state.block === 0 ? 'practice' : state.block,
+      trial_type: t.type,
+      direction: t.direction,
+      result: result,
+      rt_ms: rt !== null ? rt : '',
+      responded: state.responded ? 1 : 0,
+      stop_signal_delay_ms: state.stopSignalOnsetTs
+        ? state.stopSignalOnsetTs - state.stimulusOnsetTs
+        : '',
+      ssd_current_ms: state.block > 0 ? state.ssd[state.block] : CONFIG.SSD_START_MS,
+      stimulus_onset_iso: new Date(state.stimulusOnsetTs).toISOString(),
+      rt_ms_since_start: state.stimulusOnsetTs - state.expStartTs,
+    };
+    state.allTrials.push(record);
+
+    // 记录原子事件
+    if (state.responded) {
+      state.events.push({
+        trial: state.trialIdx + 1,
+        event_type: 'response',
+        t_ms: state.stimulusOnsetTs - state.expStartTs + rt,
+      });
+    }
+    if (state.stopSignalOnsetTs) {
+      state.events.push({
+        trial: state.trialIdx + 1,
+        event_type: 'stop_signal',
+        t_ms: state.stopSignalOnsetTs - state.expStartTs,
+      });
+    }
+
+    // 视觉反馈
+    showFeedback(result);
+
+    // 继续下一试次
+    setTimeout(() => {
+      state.trialIdx++;
+      if (state.trialIdx >= state.trials.length) {
+        finishBlock();
+      } else {
+        setupTrial();
+      }
+    }, CONFIG.ITI_MS);
+  }
+
+  function showFeedback(result) {
+    const stage = $('#taskStage');
+    const arrow = $('#arrowStimulus');
+    const ring = $('#stopRing');
+
+    // 清除停止信号
+    ring.classList.remove('active');
+    arrow.classList.remove('go', 'stop');
+
+    let text = '', color = '';
+    switch (result) {
+      case 'go_correct':
+        color = 'var(--go-green)';
+        playCorrect();
+        stage.classList.add('stage-flash-go');
+        setTimeout(() => stage.classList.remove('stage-flash-go'), 250);
+        break;
+      case 'go_wrong':
+        text = '✕'; color = 'var(--amber)';
+        playWrong();
+        stage.classList.add('stage-flash');
+        setTimeout(() => stage.classList.remove('stage-flash'), 250);
+        break;
+      case 'go_miss':
+        text = 'TOO SLOW'; color = 'var(--amber)';
+        playWrong();
+        break;
+      case 'stop_success':
+        text = 'STOPPED ✓'; color = 'var(--go-green)';
+        playCorrect();  // 成功抑制 = 正确行为，用愉悦上行音
+        stage.classList.add('stage-flash-go');
+        setTimeout(() => stage.classList.remove('stage-flash-go'), 250);
+        break;
+      case 'stop_failed':
+        text = 'FAILED'; color = 'var(--stop-red)';
+        playWrong();
+        stage.classList.add('stage-flash');
+        setTimeout(() => stage.classList.remove('stage-flash'), 250);
+        break;
+    }
+
+    // 飘字
+    if (text) {
+      const el = document.createElement('div');
+      el.className = 'feedback-float';
+      el.textContent = text;
+      el.style.color = color;
+      el.style.left = '50%';
+      el.style.top = '50%';
+      el.style.transform = 'translate(-50%, -50%)';
+      stage.appendChild(el);
+      setTimeout(() => el.remove(), 900);
+    }
+
+    // 试次间短暂显示结果
+    arrow.style.opacity = '0.3';
+    setTimeout(() => { arrow.style.opacity = '1'; }, 200);
+  }
+
+  function finishBlock() {
+    if (state.block === 0) {
+      // 练习结束 → 进入实验
+      state.block = 1;
+      state.trials = buildBlockTrials(1);
+      state.trialIdx = 0;
+      state.blockGoCorrect = 0;
+      state.blockGoTotal = 0;
+      state.blockStopSuccess = 0;
+      state.blockStopTotal = 0;
+
+      playLevelUp();
+      showPage('break-page');
+      $('#breakBlockLabel').textContent = '练习阶段';
+      $('#toNextBlockBtn').textContent = 'Start Experiment · 开始正式实验';
+      document.querySelector('#break-page .break-wrap p span').style.display = 'block';
+    } else if (state.block < CONFIG.BLOCKS) {
+      // Block 间休息
+      state.block++;
+      state.trials = buildBlockTrials(state.block);
+      state.trialIdx = 0;
+      state.blockGoCorrect = 0;
+      state.blockGoTotal = 0;
+      state.blockStopSuccess = 0;
+      state.blockStopTotal = 0;
+
+      playLevelUp();
+      showPage('break-page');
+      $('#breakBlockLabel').textContent = 'Block ' + (state.block - 1);
+      $('#toNextBlockBtn').textContent = 'Continue · 继续';
+    } else {
+      finishExperiment();
+    }
+  }
+
+  $('#toNextBlockBtn').addEventListener('click', () => {
+    $('#hudBlock').textContent = state.block === 0 ? 'PRACTICE' : state.block;
+    $('#hudTotal').textContent = state.trials.length;
+    showPage('task-page');
+    setupTrial();
+  });
+
+  /* =====================================================
+     RESPONSE HANDLERS
+     ===================================================== */
+  $('#actionLeft').addEventListener('click', () => handleResponse('ArrowLeft'));
+  $('#actionRight').addEventListener('click', () => handleResponse('ArrowRight'));
+
+  document.addEventListener('keydown', (e) => {
+    if (e.key && e.key.toLowerCase() === 'm' && !e.target.matches('input,textarea')) {
+      e.preventDefault();
+      setSoundEnabled(!soundEnabled);
+      return;
+    }
+    if (!document.getElementById('task-page').classList.contains('active')) return;
+    if (state.locked || !state.stimulusVisible) return;
+    if (e.key === 'ArrowLeft' || e.key === 'ArrowRight') {
+      e.preventDefault();
+      handleResponse(e.key);
+    }
+  });
+
+  /* =====================================================
+     RESULTS
+     ===================================================== */
+  function finishExperiment() {
+    showPage('results-page');
+
+    // 计算关键指标
+    const goTrials = state.allTrials.filter(t => t.trial_type === 'go' && t.block !== 'practice');
+    const stopTrials = state.allTrials.filter(t => t.trial_type === 'stop' && t.block !== 'practice');
+
+    const goCorrect = goTrials.filter(t => t.result === 'go_correct');
+    const goRTs = goCorrect.map(t => t.rt_ms).filter(r => r);
+    const meanGoRT = goRTs.length > 0 ? Math.round(goRTs.reduce((a,b) => a+b, 0) / goRTs.length) : 0;
+
+    // 所有 stop 试次的 SSD 中位数（经典方法）
+    const stopSSDs = stopTrials
+      .map(t => parseFloat(t.stop_signal_delay_ms))
+      .filter(v => v && !isNaN(v));
+    const medianSSD = stopSSDs.length > 0
+      ? stopSSDs.sort((a,b) => a-b)[Math.floor(stopSSDs.length / 2)]
+      : 0;
+
+    const ssrt = meanGoRT - medianSSD;
+    const goAcc = goTrials.length > 0 ? Math.round(goCorrect.length / goTrials.length * 100) : 0;
+    const stopSuccess = stopTrials.filter(t => t.result === 'stop_success');
+    const stopPct = stopTrials.length > 0 ? Math.round(stopSuccess.length / stopTrials.length * 100) : 0;
+    const goMiss = goTrials.filter(t => t.result === 'go_miss').length;
+    const goWrong = goTrials.filter(t => t.result === 'go_wrong').length;
+    const stopFailed = stopTrials.filter(t => t.result === 'stop_failed').length;
+
+    $('#resSSRT').textContent = ssrt + ' ms';
+    $('#resGoRT').textContent = meanGoRT + ' ms';
+    $('#resGoAcc').textContent = goAcc + '%';
+    $('#resStopPct').textContent = stopPct + '%';
+
+    // 存储汇总数据供导出
+    state.summaryStats = {
+      ssrt_ms: ssrt,
+      mean_go_rt_ms: meanGoRT,
+      median_ssd_ms: medianSSD,
+      go_accuracy_pct: goAcc,
+      stop_success_pct: stopPct,
+      total_go_trials: goTrials.length,
+      total_stop_trials: stopTrials.length,
+      go_correct: goCorrect.length,
+      go_miss: goMiss,
+      go_wrong: goWrong,
+      stop_success: stopSuccess.length,
+      stop_failed: stopFailed,
+    };
+
+    uploadToHub();
+  }
+
+  /* =====================================================
+     DATA HUB UPLOAD
+     ===================================================== */
+  function buildSummary() {
+    return state.summaryStats || {};
+  }
+
+  async function uploadToHub() {
+    const url = CONFIG.COLLECTOR_URL;
+    const projectId = CONFIG.COLLECTOR_PROJECT_ID;
+    if (!url || !projectId) return;
+
+    const payload = {
+      participant_id: state.participantId,
+      participant_label: state.participantLabel || '',
+      participant_type: state.participantType || 'all',
+      age: state.age || '',
+      gender: state.gender || '',
+      handedness: state.handedness || '',
+      started_at: new Date(state.expStartTs).toISOString(),
+      completed_at: new Date().toISOString(),
+      project_name: CONFIG.PROJECT_NAME || '',
+      paradigm: CONFIG.PARADIGM || '',
+      config: CONFIG,
+      summary: buildSummary(),
+      trials: state.allTrials,
+      events: state.events,
+      user_agent: navigator.userAgent,
+    };
+
+    try {
+      const endpoint = url.replace(/\/$/, '') + '/api/submit/' + projectId;
+      const resp = await fetch(endpoint, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(payload),
+      });
+      if (!resp.ok) console.warn('Hub upload failed (HTTP ' + resp.status + ')');
+    } catch (e) {
+      console.warn('Hub upload failed, use local CSV export');
+    }
+  }
+
+  /* =====================================================
+     CSV EXPORT
+     ===================================================== */
+  function pad2(n) { return n < 10 ? '0' + n : '' + n; }
+  function nowStamp() {
+    const d = new Date();
+    return d.getFullYear() + pad2(d.getMonth()+1) + pad2(d.getDate())
+      + '_' + pad2(d.getHours()) + pad2(d.getMinutes()) + pad2(d.getSeconds());
+  }
+  function sanitizeForFilename(s) {
+    return String(s).replace(/[^a-zA-Z0-9_\-]/g, '_').slice(0, 32) || 'anon';
+  }
+  function escapeCSV(v) {
+    if (v === null || v === undefined) return '';
+    const s = String(v);
+    if (/[,"\r\n]/.test(s)) return '"' + s.replace(/"/g, '""') + '"';
+    return s;
+  }
+
+  $('#exportBtn').addEventListener('click', () => {
+    const rows = [];
+
+    // 主表
+    rows.push([
+      'participant_id','trial','block','trial_type','direction','result',
+      'rt_ms','responded','stop_signal_delay_ms','ssd_current_ms',
+      'stimulus_onset_iso','rt_ms_since_start'
+    ]);
+    state.allTrials.forEach(t => {
+      rows.push([
+        t.participant_id, t.trial, t.block, t.trial_type, t.direction,
+        t.result, t.rt_ms, t.responded, t.stop_signal_delay_ms,
+        t.ssd_current_ms, t.stimulus_onset_iso, t.rt_ms_since_start
+      ].map(escapeCSV));
+    });
+
+    // 汇总
+    rows.push([]);
+    rows.push(['# SUMMARY · 汇总']);
+    const s = state.summaryStats || {};
+    rows.push(['ssrt_ms', s.ssrt_ms || '']);
+    rows.push(['mean_go_rt_ms', s.mean_go_rt_ms || '']);
+    rows.push(['median_ssd_ms', s.median_ssd_ms || '']);
+    rows.push(['go_accuracy_pct', s.go_accuracy_pct || '']);
+    rows.push(['stop_success_pct', s.stop_success_pct || '']);
+    rows.push(['total_go_trials', s.total_go_trials || '']);
+    rows.push(['total_stop_trials', s.total_stop_trials || '']);
+    rows.push(['go_correct', s.go_correct || '']);
+    rows.push(['go_miss', s.go_miss || '']);
+    rows.push(['go_wrong', s.go_wrong || '']);
+    rows.push(['stop_success_count', s.stop_success || '']);
+    rows.push(['stop_failed_count', s.stop_failed || '']);
+
+    // 元数据
+    rows.push([]);
+    rows.push(['# OVERALL · 总体']);
+    rows.push(['experiment_start_iso', new Date(state.expStartTs).toISOString()]);
+    rows.push(['experiment_end_iso', new Date().toISOString()]);
+    rows.push(['participant_id', state.participantId]);
+    rows.push(['participant_label', state.participantLabel]);
+    rows.push(['age', state.age]);
+    rows.push(['gender', state.gender]);
+    rows.push(['handedness', state.handedness]);
+
+    // 原子事件
+    if (state.events.length) {
+      rows.push([]);
+      rows.push(['# RAW EVENTS · 原子记录']);
+      rows.push(['trial','event_type','t_ms']);
+      state.events.forEach(e => rows.push([e.trial, e.event_type, e.t_ms]));
+    }
+
+    const csv = rows.map(r => r.map(escapeCSV).join(',')).join('\r\n');
+    const blob = new Blob(['﻿' + csv], { type: 'text/csv;charset=utf-8;' });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = 'SST_' + sanitizeForFilename(state.participantId) + '_' + nowStamp() + '.csv';
+    document.body.appendChild(a);
+    a.click();
+    setTimeout(() => { document.body.removeChild(a); URL.revokeObjectURL(url); }, 100);
+  });
+
+  /* =====================================================
+     RESTART
+     ===================================================== */
+  $('#restartBtn').addEventListener('click', () => {
+    if (!confirm('确定要重新开始？数据将被清空（请先导出 CSV）。')) return;
+    state.participantId = '';
+    state.participantLabel = '';
+    state.participantType = 'all';
+    state.block = 0;
+    state.trials = [];
+    state.trialIdx = 0;
+    state.allTrials = [];
+    state.events = [];
+    state.ssd = [];
+    state.summaryStats = null;
+    state.blockGoCorrect = 0;
+    state.blockGoTotal = 0;
+    state.blockStopSuccess = 0;
+    state.blockStopTotal = 0;
+    state.age = '';
+    state.gender = '';
+    state.handedness = '';
+    state.stimulusVisible = false;
+
+    document.getElementById('studentIdInput').value = '';
+    document.getElementById('nameInput').value = '';
+    document.getElementById('participantInput').value = '';
+    document.getElementById('ageInput').value = '';
+    document.getElementById('genderSelect').value = '';
+    document.getElementById('handSelect').value = '';
+    showPage('welcome-page');
+  });
+
+  /* =====================================================
+     INIT
+     ===================================================== */
+  const primeAudio = () => { if (soundEnabled) ensureAudio(); };
+  document.addEventListener('click', primeAudio, { once: false });
+  document.addEventListener('keydown', primeAudio, { once: false });
+
+  setTimeout(() => document.getElementById('studentIdInput').focus(), 200);
+})();
+</script>
+</body>
+</html>
